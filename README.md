@@ -5,6 +5,7 @@ colorFrom: yellow
 colorTo: gray
 sdk: gradio
 sdk_version: 5.23.1
+python_version: "3.12"
 app_file: server.py
 pinned: false
 ---
