@@ -36,8 +36,23 @@ from app.synthesizer import INSTRUMENT_CATALOG, render_audio_files
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
-JOBS_DIR = BASE_DIR / "data" / "jobs"
-JOBS_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _resolve_jobs_dir() -> Path:
+    candidates = [BASE_DIR / "data" / "jobs", Path("/tmp/scoresnap_jobs")]
+    for cand in candidates:
+        try:
+            cand.mkdir(parents=True, exist_ok=True)
+            probe = cand / ".write_test"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return cand
+        except OSError:
+            continue
+    return Path("/tmp/scoresnap_jobs")
+
+
+JOBS_DIR = _resolve_jobs_dir()
 
 ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".pdf"}
 

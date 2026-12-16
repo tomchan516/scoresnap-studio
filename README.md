@@ -3,8 +3,9 @@ title: ScoreSnap Studio
 emoji: 🎼
 colorFrom: yellow
 colorTo: gray
-sdk: docker
-app_port: 7860
+sdk: gradio
+sdk_version: 5.23.1
+app_file: server.py
 pinned: false
 ---
 
