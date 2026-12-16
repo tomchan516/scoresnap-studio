@@ -154,10 +154,12 @@ def _mount_gradio_companion() -> None:
 def main() -> None:
     ensure_omr_models()
     _mount_gradio_companion()
-    port = int(os.environ.get("PORT", "7860"))
+    host = os.environ.get("GRADIO_SERVER_NAME") or "0.0.0.0"
+    port = int(os.environ.get("GRADIO_SERVER_PORT") or os.environ.get("PORT") or "7860")
+    print(f"[ScoreSnap] Starting server on {host}:{port} (GRADIO_SERVER_PORT={os.environ.get('GRADIO_SERVER_PORT')}, PORT={os.environ.get('PORT')})", flush=True)
     uvicorn.run(
         fastapi_app,
-        host="0.0.0.0",
+        host=host,
         port=port,
         proxy_headers=True,
         forwarded_allow_ips="*",
