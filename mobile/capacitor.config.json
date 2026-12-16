@@ -1,0 +1,21 @@
+{
+  "appId": "com.scoresnap.studio",
+  "appName": "ScoreSnap Studio",
+  "webDir": "../static",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "plugins": {
+    "StatusBar": {
+      "style": "DARK",
+      "backgroundColor": "#0c0e14"
+    },
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "backgroundColor": "#0c0e14",
+      "showSpinner": false
+    }
+  }
+}

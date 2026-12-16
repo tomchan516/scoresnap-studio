@@ -1,0 +1,29 @@
+# Python virtual environments & bytecode
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Local scan jobs & user-uploaded sheet music photos
+data/
+*.musicxml
+*.mid
+*.wav
+*.mp3
+
+# Mobile / Capacitor build artifacts
+mobile/node_modules/
+mobile/android/
+mobile/ios/
+mobile/.gradle/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+.env

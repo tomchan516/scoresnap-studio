@@ -1,0 +1,9 @@
+services:
+  scoresnap:
+    build: .
+    container_name: scoresnap-studio
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

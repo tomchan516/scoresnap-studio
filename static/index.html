@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0c0e14" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="ScoreSnap" />
+  <title>ScoreSnap Studio — Sheet Music Photo to Accurate Audio</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/styles.css" />
+  <!-- OpenSheetMusicDisplay for engraved MusicXML preview (gracefully falls back offline) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.8.9/build/opensheetmusicdisplay.min.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img class="brand-logo" src="/icons/icon.svg" alt="ScoreSnap logo" width="40" height="40" />
+      <div>
+        <h1>ScoreSnap Studio</h1>
+        <p class="subtitle">Sheet Music Photo to Accurate Audio &amp; MIDI</p>
+      </div>
+    </div>
+
+    <nav class="desktop-nav" aria-label="Main navigation">
+      <button class="nav-pill active" data-nav="captureView" type="button">📷 Scan</button>
+      <button class="nav-pill" data-nav="libraryView" type="button">📚 Library</button>
+      <button id="desktopStudioNav" class="nav-pill hidden" data-nav="studioView" type="button">🎼 Studio</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <span id="engineStatus" class="status-pill">Connecting...</span>
+      <button id="installAppBtn" class="btn btn-accent btn-sm hidden" type="button">⬇ Install App</button>
+      <button id="phoneConnectBtn" class="btn btn-secondary btn-sm" type="button" title="Open on your phone via QR code">📱 Phone</button>
+      <button id="serverSettingsBtn" class="btn btn-ghost btn-sm" type="button" title="Server connection settings">⚙</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== CAPTURE / UPLOAD VIEW ==================== -->
+    <section id="captureView" class="view">
+      <div class="hero-card">
+        <h2>Snap a photo of sheet music, get an accurate music file</h2>
+        <p class="hero-desc">
+          Powered by local neural Optical Music Recognition (<code>homr</code> SegNet + Transformer),
+          automatic page dewarping, fingering-accidental cleanup, and 7-instrument studio synthesis.
+        </p>
+
+        <div class="capture-grid">
+          <!-- Camera Panel -->
+          <div class="capture-box" id="cameraBox">
+            <div class="capture-box-header">
+              <span class="icon-badge">📷</span>
+              <div>
+                <h3>Take a Photo</h3>
+                <p>Use your phone camera or webcam</p>
+              </div>
+            </div>
+
+            <div id="cameraIdle" class="camera-idle">
+              <button id="startCameraBtn" class="btn btn-primary btn-lg" type="button">
+                Open Live Camera
+              </button>
+              <label class="btn btn-secondary btn-lg file-btn" id="nativeCameraLabel">
+                Phone Camera Capture
+                <input id="nativeCameraInput" type="file" accept="image/*" capture="environment" hidden />
+              </label>
+              <p class="tip-text">Tip: Hold the page flat in even lighting with all 5 staff lines sharp.</p>
+            </div>
+
+            <div id="cameraActive" class="camera-active hidden">
+              <div class="video-wrap">
+                <video id="cameraVideo" autoplay playsinline muted></video>
+                <div class="framing-guide" aria-hidden="true">
+                  <span class="corner tl"></span>
+                  <span class="corner tr"></span>
+                  <span class="corner bl"></span>
+                  <span class="corner br"></span>
+                  <div class="guide-label">Align sheet music inside frame</div>
+                </div>
+              </div>
+              <div class="camera-controls">
+                <button id="switchCameraBtn" class="btn btn-secondary" type="button">Flip</button>
+                <button id="shutterBtn" class="btn btn-primary shutter-btn" type="button">Capture Page</button>
+                <button id="stopCameraBtn" class="btn btn-ghost" type="button">Close</button>
+              </div>
+            </div>
+            <canvas id="captureCanvas" class="hidden"></canvas>
+          </div>
+
+          <!-- Upload Panel -->
+          <div class="capture-box">
+            <div class="capture-box-header">
+              <span class="icon-badge">🎼</span>
+              <div>
+                <h3>Upload Sheet Photo or PDF</h3>
+                <p>JPG, PNG, WEBP, or multi-page PDF</p>
+              </div>
+            </div>
+
+            <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Upload sheet music files">
+              <div class="drop-icon">⬆️</div>
+              <p class="drop-title">Drag &amp; drop sheet music here</p>
+              <p class="drop-sub">or tap to browse (supports multiple pages)</p>
+              <input id="fileInput" type="file" accept="image/*,.pdf" multiple hidden />
+            </div>
+          </div>
+        </div>
+
+        <!-- Queued Pages Preview -->
+        <div id="queuedFilesWrap" class="queued-wrap hidden">
+          <div class="queued-header">
+            <h3>Selected Pages (<span id="queuedCount">0</span>)</h3>
+            <button id="clearFilesBtn" class="btn btn-ghost btn-sm" type="button">Clear all</button>
+          </div>
+          <div id="queuedList" class="queued-list"></div>
+        </div>
+
+        <!-- Scan Options Bar -->
+        <div class="options-bar">
+          <div class="option-group">
+            <label for="preprocessSelect">Photo Enhancement</label>
+            <select id="preprocessSelect">
+              <option value="auto_photo" selected>Auto Photo Enhance (Dewarp + Deskew + Shadows)</option>
+              <option value="clean_scan">Clean Scan / Digital PDF (Gentle Deskew Only)</option>
+              <option value="none">Raw Image (No Preprocessing)</option>
+            </select>
+          </div>
+
+          <div class="option-group">
+            <label for="initAccidentalMode">Accidental Cleanup</label>
+            <select id="initAccidentalMode">
+              <option value="smart" selected>Smart Key &amp; Fingering Cleanup (Recommended)</option>
+              <option value="strict_key">Strict Key Signature (Ignore Inline Accidentals)</option>
+              <option value="raw">Raw OMR (Keep All Recognized Accidentals)</option>
+            </select>
+          </div>
+
+          <div class="option-group">
+            <label for="initInstrumentSelect">Initial Instrument</label>
+            <select id="initInstrumentSelect">
+              <option value="piano" selected>Concert Grand Piano</option>
+              <option value="electric_piano">Rhodes Electric Piano</option>
+              <option value="strings">Warm Strings Ensemble</option>
+              <option value="guitar">Acoustic Nylon Guitar</option>
+              <option value="flute">Concert Flute</option>
+              <option value="organ">Cathedral Pipe Organ</option>
+              <option value="harpsichord">Baroque Harpsichord</option>
+            </select>
+          </div>
+
+          <div class="option-group">
+            <label for="initTempoInput">Default Tempo: <strong id="initTempoVal">100</strong> BPM</label>
+            <input id="initTempoInput" type="range" min="40" max="200" value="100" />
+          </div>
+        </div>
+
+        <div class="submit-row">
+          <button id="startScanBtn" class="btn btn-primary btn-xl" type="button" disabled>
+            Recognize Sheet Music &amp; Generate Audio
+          </button>
+        </div>
+
+        <div id="captureError" class="alert-error hidden"></div>
+      </div>
+    </section>
+
+    <!-- ==================== LIBRARY / HISTORY VIEW ==================== -->
+    <section id="libraryView" class="view hidden">
+      <div class="hero-card">
+        <div class="library-header">
+          <div>
+            <h2>Scanned Music Library</h2>
+            <p class="hero-desc" style="margin-bottom:0">Reopen, play, edit, or export your previously scanned scores.</p>
+          </div>
+          <button id="refreshLibraryBtn" class="btn btn-secondary btn-sm" type="button">↻ Refresh</button>
+        </div>
+        <div id="libraryGrid" class="library-grid"></div>
+        <div id="libraryEmpty" class="empty-state hidden">
+          <div class="empty-icon">🎼</div>
+          <p>No saved scans yet. Snap a sheet music photo to get started!</p>
+          <button id="emptyScanBtn" class="btn btn-primary" type="button">Scan First Score</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PROCESSING VIEW ==================== -->
+    <section id="processingView" class="view hidden">
+      <div class="progress-card">
+        <div class="spinner-ring" aria-hidden="true"></div>
+        <h2>Reading Your Sheet Music...</h2>
+        <p id="progressStage" class="progress-stage">Initializing local neural network...</p>
+        <div class="progress-track">
+          <div id="progressFill" class="progress-fill" style="width: 5%"></div>
+        </div>
+        <div class="progress-meta">
+          <span id="progressPercent">5%</span>
+          <span class="progress-note">Typically takes 15–45s per page on CPU</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== STUDIO WORKSPACE VIEW ==================== -->
+    <section id="studioView" class="view hidden">
+      <!-- Summary & Meta Header -->
+      <div class="studio-header card">
+        <div class="score-title-block">
+          <h2 id="scoreTitle">Scanned Sheet Music</h2>
+          <div id="scoreMetaPills" class="meta-pills"></div>
+        </div>
+        <div class="export-buttons">
+          <button id="shareAudioBtn" class="btn btn-accent hidden" type="button">📤 Share</button>
+          <a id="dlMp3Btn" class="btn btn-primary" href="#" download>⬇ MP3</a>
+          <a id="dlWavBtn" class="btn btn-secondary" href="#" download>⬇ WAV</a>
+          <a id="dlMidiBtn" class="btn btn-secondary" href="#" download>⬇ MIDI</a>
+          <a id="dlXmlBtn" class="btn btn-secondary" href="#" download>⬇ MusicXML</a>
+        </div>
+      </div>
+
+      <!-- Audio Player & Live Studio Mixer -->
+      <div class="player-card card">
+        <div class="transport-row">
+          <div class="transport-btns">
+            <button id="playPauseBtn" class="btn btn-primary play-btn" type="button" aria-label="Play or pause">
+              ▶ Play
+            </button>
+            <button id="stopBtn" class="btn btn-secondary" type="button" aria-label="Stop">■</button>
+          </div>
+
+          <div class="scrubber-wrap">
+            <div class="time-row">
+              <span id="currentTimeLabel">0:00</span>
+              <span id="activeMeasureLabel" class="measure-badge">Measure 1</span>
+              <span id="totalTimeLabel">0:00</span>
+            </div>
+            <input id="audioScrubber" class="scrubber" type="range" min="0" max="1000" value="0" />
+          </div>
+        </div>
+
+        <audio id="audioPlayer" preload="auto"></audio>
+
+        <div class="mixer-row">
+          <div class="mixer-control">
+            <label for="studioInstrument">Instrument</label>
+            <select id="studioInstrument">
+              <option value="piano">Concert Grand Piano</option>
+              <option value="electric_piano">Rhodes Electric Piano</option>
+              <option value="strings">Warm Strings Ensemble</option>
+              <option value="guitar">Acoustic Nylon Guitar</option>
+              <option value="flute">Concert Flute</option>
+              <option value="organ">Cathedral Pipe Organ</option>
+              <option value="harpsichord">Baroque Harpsichord</option>
+            </select>
+          </div>
+
+          <div class="mixer-control">
+            <label for="studioAccidentalMode">Accidental Filter</label>
+            <select id="studioAccidentalMode">
+              <option value="smart">Smart Key &amp; Fingering Cleanup</option>
+              <option value="strict_key">Strict Key Signature</option>
+              <option value="raw">Raw OMR Accidentals</option>
+            </select>
+          </div>
+
+          <div class="mixer-control">
+            <label for="studioKeyOverride">Key Signature</label>
+            <select id="studioKeyOverride">
+              <option value="auto">Auto (Detected)</option>
+              <option value="0">C maj / A min (0)</option>
+              <option value="1">G maj / E min (1♯)</option>
+              <option value="2">D maj / B min (2♯)</option>
+              <option value="3">A maj / F♯ min (3♯)</option>
+              <option value="4">E maj / C♯ min (4♯)</option>
+              <option value="5">B maj / G♯ min (5♯)</option>
+              <option value="6">F♯ maj / D♯ min (6♯)</option>
+              <option value="-1">F maj / D min (1♭)</option>
+              <option value="-2">B♭ maj / G min (2♭)</option>
+              <option value="-3">E♭ maj / C min (3♭)</option>
+              <option value="-4">A♭ maj / F min (4♭)</option>
+              <option value="-5">D♭ maj / B♭ min (5♭)</option>
+              <option value="-6">G♭ maj / E♭ min (6♭)</option>
+            </select>
+          </div>
+
+          <div class="mixer-control">
+            <label for="studioTempo">Tempo: <strong id="studioTempoVal">100</strong> BPM</label>
+            <input id="studioTempo" type="range" min="35" max="240" value="100" />
+          </div>
+
+          <div class="mixer-control">
+            <label for="studioTranspose">Transpose: <strong id="studioTransposeVal">0</strong> st</label>
+            <input id="studioTranspose" type="range" min="-12" max="12" value="0" />
+          </div>
+
+          <div class="mixer-control checkbox-control">
+            <label class="toggle-label">
+              <input id="studioReverb" type="checkbox" checked />
+              <span>Hall Reverb</span>
+            </label>
+          </div>
+
+          <div class="mixer-action">
+            <button id="applyRenderBtn" class="btn btn-accent" type="button">
+              ↻ Apply &amp; Re-render
+            </button>
+          </div>
+        </div>
+        <div id="renderStatusMsg" class="render-status hidden"></div>
+      </div>
+
+      <!-- Side-by-Side Comparison Workspace -->
+      <div class="workspace-grid">
+        <!-- Left: Source Photo Inspector -->
+        <div class="card pane">
+          <div class="pane-header">
+            <h3>Source Sheet Photo</h3>
+            <div class="tab-group" id="photoTabs">
+              <button class="tab-btn active" data-photo-tab="original" type="button">Original</button>
+              <button class="tab-btn" data-photo-tab="preprocessed" type="button">Enhanced</button>
+              <button class="tab-btn" data-photo-tab="teaser" type="button">Detected Staves</button>
+            </div>
+          </div>
+          <div class="photo-toolbar">
+            <span id="preprocessBadge" class="small-muted"></span>
+            <div class="zoom-btns">
+              <button id="zoomOutBtn" class="btn btn-ghost btn-xs" type="button">−</button>
+              <span id="zoomLabel" class="zoom-label">100%</span>
+              <button id="zoomInBtn" class="btn btn-ghost btn-xs" type="button">+</button>
+              <button id="zoomResetBtn" class="btn btn-ghost btn-xs" type="button">Fit</button>
+            </div>
+          </div>
+          <div class="photo-stage" id="photoStage">
+            <img id="sheetPhotoImg" alt="Uploaded sheet music" />
+          </div>
+        </div>
+
+        <!-- Right: Recognized Sheet Music & Interactive Note Editor -->
+        <div class="card pane">
+          <div class="pane-header">
+            <h3>Recognized Score</h3>
+            <div class="tab-group" id="scoreTabs">
+              <button class="tab-btn active" data-score-tab="sheet" type="button">Sheet Notation</button>
+              <button class="tab-btn" data-score-tab="pianoroll" type="button">Piano Roll Editor</button>
+            </div>
+          </div>
+
+          <!-- Sheet Notation Tab (OSMD) -->
+          <div id="sheetTabContent" class="score-tab-panel">
+            <div id="osmdNotice" class="small-muted hidden"></div>
+            <div id="osmdContainer" class="osmd-paper"></div>
+          </div>
+
+          <!-- Piano Roll & Interactive Note Editor Tab -->
+          <div id="pianorollTabContent" class="score-tab-panel hidden">
+            <div class="editor-toolbar">
+              <div id="selectedNoteInfo" class="small-muted">Tap any note to audition or edit</div>
+              <div class="editor-btns">
+                <button id="pitchUpBtn" class="btn btn-secondary btn-xs" type="button" disabled title="Pitch +1 semitone">↑ Pitch</button>
+                <button id="pitchDownBtn" class="btn btn-secondary btn-xs" type="button" disabled title="Pitch -1 semitone">↓ Pitch</button>
+                <button id="durShorterBtn" class="btn btn-secondary btn-xs" type="button" disabled title="Shorter duration">− Len</button>
+                <button id="durLongerBtn" class="btn btn-secondary btn-xs" type="button" disabled title="Longer duration">+ Len</button>
+                <button id="deleteNoteBtn" class="btn btn-danger btn-xs" type="button" disabled>Delete</button>
+                <button id="resetEditsBtn" class="btn btn-ghost btn-xs" type="button">Reset Edits</button>
+              </div>
+            </div>
+            <div class="pianoroll-scroll">
+              <canvas id="pianoRollCanvas"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== MOBILE BOTTOM TAB BAR ==================== -->
+  <nav class="mobile-bottom-nav" aria-label="Mobile navigation">
+    <button class="bottom-tab active" data-nav="captureView" type="button">
+      <span class="tab-ico">📷</span><span>Scan</span>
+    </button>
+    <button class="bottom-tab" data-nav="libraryView" type="button">
+      <span class="tab-ico">📚</span><span>Library</span>
+    </button>
+    <button id="mobileStudioNav" class="bottom-tab" data-nav="studioView" type="button" disabled>
+      <span class="tab-ico">🎼</span><span>Studio</span>
+    </button>
+    <button id="mobileServerNav" class="bottom-tab" type="button">
+      <span class="tab-ico">⚙</span><span>Server</span>
+    </button>
+  </nav>
+
+  <!-- ==================== PHONE QR CONNECT MODAL ==================== -->
+  <div id="phoneModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="phoneModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="phoneModalTitle">📱 Open on Your Phone</h3>
+        <button class="btn btn-ghost btn-xs modal-close" data-close-modal="phoneModal" type="button">✕</button>
+      </div>
+      <p class="small-muted">
+        Connect your phone to the same Wi-Fi network as this PC and scan the QR code below:
+      </p>
+      <div id="qrBox" class="qr-box">Loading QR code...</div>
+      <div class="url-copy-row">
+        <input id="lanUrlInput" class="text-input" type="text" readonly />
+        <button id="copyLanUrlBtn" class="btn btn-secondary btn-sm" type="button">Copy</button>
+      </div>
+      <div class="phone-tips">
+        <strong>Install like a Phone App:</strong>
+        <ul>
+          <li><strong>iPhone (Safari):</strong> Tap <em>Share → Add to Home Screen</em>.</li>
+          <li><strong>Android (Chrome):</strong> Tap <em>⋮ Menu → Install App / Add to Home Screen</em>.</li>
+          <li>Use <strong>Phone Camera Capture</strong> for instant high-resolution sheet snaps over Wi-Fi.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== SERVER CONNECTION MODAL (FOR NATIVE APP) ==================== -->
+  <div id="serverModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="serverModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="serverModalTitle">⚙ OMR Backend Server</h3>
+        <button class="btn btn-ghost btn-xs modal-close" data-close-modal="serverModal" type="button">✕</button>
+      </div>
+      <p class="small-muted">
+        Leave blank on web to use the current server. When packaged as a native iOS/Android app (Capacitor), enter your PC or cloud OMR server URL (e.g. <code>https://scoresnap.example.com</code> or <code>http://192.168.1.50:8000</code>).
+      </p>
+      <div class="option-group" style="margin-top:0.8rem">
+        <label for="serverUrlInput">Backend Server Base URL</label>
+        <input id="serverUrlInput" class="text-input" type="url" placeholder="Leave empty for same-origin web server" />
+      </div>
+      <div id="serverTestMsg" class="small-muted" style="margin-top:0.6rem"></div>
+      <div class="modal-footer">
+        <button id="resetServerBtn" class="btn btn-ghost btn-sm" type="button">Use Default</button>
+        <button id="saveServerBtn" class="btn btn-primary btn-sm" type="button">Test &amp; Save</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
