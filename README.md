@@ -1,14 +1,24 @@
+---
+title: ScoreSnap Studio
+emoji: 🎼
+colorFrom: yellow
+colorTo: gray
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # ScoreSnap Studio
 
-Turn a photo or PDF of sheet music into accurate **MP3**, **WAV**, **MIDI**, and **MusicXML** audio files — running 100% locally with deep-learning Optical Music Recognition.
+Turn a photo or PDF of sheet music into accurate **MP3**, **WAV**, **MIDI**, and **MusicXML** audio files — running with deep-learning Optical Music Recognition.
 
 ## Key Features
 - **Camera & Upload Capture**: Live browser viewfinder with framing guides, native mobile camera capture, drag-and-drop JPG/PNG/WEBP, and multi-page PDF support.
 - **Automatic Photo Preprocessing**: EXIF rotation fix, conservative 4-point perspective dewarping, staff-line angle deskewing, and uneven shadow normalization.
-- **Local Neural OMR (`homr`)**: Uses SegNet + Polyphonic TrOMR Vision Transformer ONNX models offline — no API keys or cloud uploads required.
+- **Local Neural OMR (`homr`)**: Uses SegNet + Polyphonic TrOMR Vision Transformer ONNX models offline — no API keys required.
 - **Smart Key & Fingering Cleanup**: Automatically fixes mid-piece clef-octave flips (from measure numbers under clefs) and filters accidental hallucinations caused by guitar/piano fingering numbers (`0`–`4`), with live Studio controls for **Accidental Filter** (`Smart`, `Strict Key`, `Raw OMR`) and **Key Signature Override**.
 - **Interactive Studio & 7 Instruments**: Side-by-side photo/score view (OpenSheetMusicDisplay), interactive Piano Roll note editor, Tempo & Transpose sliders, Concert Hall Reverb, and 7 built-in studio instruments (*Concert Grand Piano, Rhodes Electric Piano, Warm Strings, Acoustic Nylon Guitar, Concert Flute, Cathedral Pipe Organ, Baroque Harpsichord*).
-- **Mobile-Ready PWA + Phone App Scaffold**: Installable PWA (`manifest.json`, `sw.js`), mobile bottom navigation, Scan History Library, Web Share Sheet, Wi-Fi QR code phone connect, Docker deployment, and Capacitor iOS/Android scaffold (`mobile/`).
+- **Mobile-Ready PWA + Phone App Scaffold**: Installable PWA (`manifest.json`, `sw.js`), mobile bottom navigation, Scan History Library, Web Share Sheet, QR code phone connect, Docker deployment, and Capacitor iOS/Android scaffold (`mobile/`).
 
 ## Quick Start (Local)
 

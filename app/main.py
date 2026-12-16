@@ -296,15 +296,30 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/connect-info")
 def connect_info(request: Request) -> dict[str, Any]:
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").strip()
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "http").split(",")[0].strip()
+    hostname = host.split(":")[0].lower() if host else ""
+
+    # If hosted publicly (e.g. Hugging Face Spaces, Render, Railway), encode the public URL directly
+    if hostname and hostname not in ("localhost", "127.0.0.1", "0.0.0.0"):
+        public_url = f"{proto}://{host}"
+        return {
+            "lan_ip": hostname,
+            "port": request.url.port or (443 if proto == "https" else 80),
+            "lan_url": public_url,
+            "is_public": True,
+            "qr_svg": _make_qr_svg(public_url),
+        }
+
     lan_ip = _get_lan_ip()
-    scheme = request.url.scheme or "http"
-    port = request.url.port or (443 if scheme == "https" else 8000)
-    default_port = (scheme == "http" and port == 80) or (scheme == "https" and port == 443)
-    lan_url = f"{scheme}://{lan_ip}" if default_port else f"{scheme}://{lan_ip}:{port}"
+    port = request.url.port or (443 if proto == "https" else 8000)
+    default_port = (proto == "http" and port == 80) or (proto == "https" and port == 443)
+    lan_url = f"{proto}://{lan_ip}" if default_port else f"{proto}://{lan_ip}:{port}"
     return {
         "lan_ip": lan_ip,
         "port": port,
         "lan_url": lan_url,
+        "is_public": False,
         "qr_svg": _make_qr_svg(lan_url),
     }
 
