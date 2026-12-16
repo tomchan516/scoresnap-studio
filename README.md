@@ -19,8 +19,8 @@ Turn a photo or PDF of sheet music into accurate **MP3**, **WAV**, **MIDI**, and
 ### Setup & Run
 ```bash
 # 1. Clone the repository
-git clone https://github.com/<your-username>/sheet-to-music.git
-cd sheet-to-music
+git clone https://github.com/tomchan516/scoresnap-studio.git
+cd scoresnap-studio
 
 # 2. Create and activate a virtual environment
 python -m venv .venv
