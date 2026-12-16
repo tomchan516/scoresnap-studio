@@ -56,6 +56,7 @@ class CleanReport:
     applied_fifths: int
     clef_octave_flips_fixed: int
     accidentals_cleaned: int
+    measures_repaired: int
     fingering_noise_detected: bool
 
 
@@ -222,12 +223,418 @@ def _apply_key_override(root: ET.Element, target_fifths: int) -> None:
                 fifths_el.text = str(target_fifths)
 
 
+def _duration_to_type_and_dots(dur: int, divisions: int) -> tuple[str, int] | None:
+    """Map an exact division duration to a standard MusicXML (type, dots) pair if possible."""
+    if divisions <= 0 or dur <= 0:
+        return None
+    # Standard note types relative to quarter = divisions
+    candidates = [
+        ("whole", 4.0),
+        ("half", 2.0),
+        ("quarter", 1.0),
+        ("eighth", 0.5),
+        ("16th", 0.25),
+        ("32nd", 0.125),
+    ]
+    for ntype, mult in candidates:
+        base = mult * divisions
+        if abs(dur - base) < 1e-6:
+            return (ntype, 0)
+        if abs(dur - base * 1.5) < 1e-6:
+            return (ntype, 1)
+    return None
+
+
+def _decompose_rest_durations(total_dur: int, divisions: int) -> list[tuple[int, str, int]]:
+    """Decompose a positive division duration into valid standard rest (dur, type, dots) pieces."""
+    if total_dur <= 0 or divisions <= 0:
+        return []
+    # Build descending list of exact integer division values for standard note/dotted types
+    units: list[tuple[int, str, int]] = []
+    for ntype, mult in [
+        ("whole", 4.0),
+        ("half", 2.0),
+        ("quarter", 1.0),
+        ("eighth", 0.5),
+        ("16th", 0.25),
+        ("32nd", 0.125),
+    ]:
+        base = mult * divisions
+        if base >= 1 and abs(base - round(base)) < 1e-6:
+            b_int = int(round(base))
+            units.append((b_int, ntype, 0))
+            dotted = base * 1.5
+            if abs(dotted - round(dotted)) < 1e-6:
+                units.append((int(round(dotted)), ntype, 1))
+    units.sort(key=lambda u: u[0], reverse=True)
+
+    result: list[tuple[int, str, int]] = []
+    rem = total_dur
+    while rem > 0:
+        matched = False
+        for u_dur, ntype, dots in units:
+            if u_dur <= rem:
+                result.append((u_dur, ntype, dots))
+                rem -= u_dur
+                matched = True
+                break
+        if not matched:
+            # Smallest fallback remainder
+            result.append((rem, "32nd", 0))
+            break
+    return result
+
+
+def _make_rest_element(dur: int, ntype: str, dots: int, voice: str, staff: str) -> ET.Element:
+    note = ET.Element("note")
+    ET.SubElement(note, "rest")
+    ET.SubElement(note, "duration").text = str(dur)
+    ET.SubElement(note, "voice").text = voice
+    ET.SubElement(note, "type").text = ntype
+    for _ in range(dots):
+        ET.SubElement(note, "dot")
+    ET.SubElement(note, "staff").text = staff
+    return note
+
+
+def _set_note_duration_and_type(note_el: ET.Element, new_dur: int, divisions: int) -> None:
+    """Update <duration>, <type>, and <dot> on a note element cleanly."""
+    dur_el = note_el.find("duration")
+    if dur_el is None:
+        dur_el = ET.SubElement(note_el, "duration")
+    dur_el.text = str(new_dur)
+
+    mapped = _duration_to_type_and_dots(new_dur, divisions)
+    if mapped is not None:
+        ntype, dots = mapped
+        type_el = note_el.find("type")
+        if type_el is None:
+            type_el = ET.SubElement(note_el, "type")
+        type_el.text = ntype
+        for old_dot in list(note_el.findall("dot")):
+            note_el.remove(old_dot)
+        if dots > 0:
+            children = list(note_el)
+            idx = children.index(type_el) + 1 if type_el in children else len(children)
+            for _ in range(dots):
+                note_el.insert(idx, ET.Element("dot"))
+
+
+def _strip_tuplet_from_note(note_el: ET.Element) -> None:
+    """Remove <time-modification> and <notations><tuplet/></notations> from a note."""
+    tm = note_el.find("time-modification")
+    if tm is not None:
+        note_el.remove(tm)
+    notations = note_el.find("notations")
+    if notations is not None:
+        for tup in list(notations.findall("tuplet")):
+            notations.remove(tup)
+        if len(list(notations)) == 0:
+            note_el.remove(notations)
+
+
+def _add_triplet_to_note(note_el: ET.Element, tuplet_marker: str | None = None) -> None:
+    """Attach 3:2 <time-modification> and optional <tuplet type='start'|'stop'/> to a note."""
+    if note_el.find("time-modification") is None:
+        tm = ET.Element("time-modification")
+        ET.SubElement(tm, "actual-notes").text = "3"
+        ET.SubElement(tm, "normal-notes").text = "2"
+        # Insert after <type> / <dot> per MusicXML schema ordering
+        children = list(note_el)
+        insert_idx = len(children)
+        for idx, ch in enumerate(children):
+            if ch.tag in ("type", "dot"):
+                insert_idx = idx + 1
+        note_el.insert(insert_idx, tm)
+
+    if tuplet_marker in ("start", "stop"):
+        notations = note_el.find("notations")
+        if notations is None:
+            notations = ET.SubElement(note_el, "notations")
+        for existing in list(notations.findall("tuplet")):
+            notations.remove(existing)
+        ET.SubElement(notations, "tuplet", {"type": tuplet_marker})
+
+
+def _repair_measure_timing(root: ET.Element) -> int:
+    """Repair MusicXML measure durations, missed 3:2 triplets, broken singleton tuplets, and voice gaps.
+
+    Ensures every measure's voices match the nominal time signature cleanly so notation editors
+    (MuseScore, Dorico, Sibelius, Finale) open every measure as regular and 100% editable.
+    """
+    measures_repaired = 0
+
+    for part in root.findall("part"):
+        measures = list(part.findall("measure"))
+        if not measures:
+            continue
+
+        divisions = 12
+        beats = 4
+        beat_type = 4
+
+        # Check whether the score uses 3:2 triplets anywhere (helps confirm missed-triplet bars)
+        score_has_triplets = any(
+            tm.findtext("actual-notes") == "3" and tm.findtext("normal-notes") == "2"
+            for tm in part.findall(".//time-modification")
+        )
+
+        for m_idx, measure in enumerate(measures):
+            div_el = measure.find("attributes/divisions")
+            if div_el is not None and div_el.text:
+                divisions = max(1, int(div_el.text.strip()))
+            t_el = measure.find("attributes/time")
+            if t_el is not None:
+                b_txt = t_el.findtext("beats")
+                bt_txt = t_el.findtext("beat-type")
+                if b_txt and bt_txt and b_txt.isdigit() and bt_txt.isdigit():
+                    beats = int(b_txt)
+                    beat_type = int(bt_txt)
+
+            expected_dur = int(round(beats * (4.0 / beat_type) * divisions))
+            beat_dur = max(1, int(round((4.0 / beat_type) * divisions)))
+            if expected_dur <= 0:
+                continue
+
+            # Partition measure elements into header/trailing metadata vs sequential voice segments.
+            # Each segment starts at cursor=0 (after a <backup>) and holds items belonging to one voice.
+            prefix_items: list[ET.Element] = []
+            suffix_items: list[ET.Element] = []
+            segments: list[list[ET.Element]] = []
+            current_seg: list[ET.Element] = []
+            seen_musical_event = False
+
+            for ch in list(measure):
+                if ch.tag in ("note", "forward"):
+                    seen_musical_event = True
+                    current_seg.append(ch)
+                elif ch.tag == "backup":
+                    if current_seg:
+                        segments.append(current_seg)
+                        current_seg = []
+                elif ch.tag == "barline":
+                    suffix_items.append(ch)
+                else:
+                    if not seen_musical_event:
+                        prefix_items.append(ch)
+                    else:
+                        current_seg.append(ch)
+            if current_seg:
+                segments.append(current_seg)
+
+            if not segments:
+                continue
+
+            repaired_this_measure = False
+            is_pickup_edge = (m_idx == 0) or (m_idx == len(measures) - 1)
+
+            def _group_events(seg: list[ET.Element]) -> list[tuple[str, list[ET.Element]]]:
+                """Group primary notes with their trailing <chord/> notes, plus forward/other items."""
+                evts: list[tuple[str, list[ET.Element]]] = []
+                for el in seg:
+                    if el.tag == "note":
+                        if el.find("chord") is not None and evts and evts[-1][0] == "note":
+                            evts[-1][1].append(el)
+                        elif el.find("grace") is not None:
+                            evts.append(("grace", [el]))
+                        else:
+                            evts.append(("note", [el]))
+                    elif el.tag == "forward":
+                        evts.append(("forward", [el]))
+                    else:
+                        evts.append(("other", [el]))
+                return evts
+
+            def _segment_voice_and_staff(seg: list[ET.Element], seg_idx: int) -> tuple[str, str]:
+                for el in seg:
+                    if el.tag == "note":
+                        v = (el.findtext("voice") or str(seg_idx + 1)).strip()
+                        s = (el.findtext("staff") or "1").strip()
+                        return v, s
+                return str(seg_idx + 1), "1"
+
+            def _events_total_dur(evts: list[tuple[str, list[ET.Element]]]) -> int:
+                total = 0
+                for kind, els in evts:
+                    if kind in ("note", "forward"):
+                        total += int(els[0].findtext("duration") or 0)
+                return total
+
+            new_segments: list[list[ET.Element]] = []
+
+            for seg_idx, seg in enumerate(segments):
+                evts = _group_events(seg)
+                voice_id, staff_id = _segment_voice_and_staff(seg, seg_idx)
+
+                # --- Pass A: Missed 3:2 triplet overfilled voice (total == 1.5 * expected_dur) ---
+                note_evts = [els for kind, els in evts if kind == "note"]
+                has_forward = any(kind == "forward" for kind, _ in evts)
+                note_sum = sum(int(els[0].findtext("duration") or 0) for els in note_evts)
+                has_any_tm = any(els[0].find("time-modification") is not None for els in note_evts)
+
+                if (
+                    not has_forward
+                    and not has_any_tm
+                    and note_evts
+                    and note_sum * 2 == expected_dur * 3
+                    and expected_dur % 3 == 0
+                    and all(int(els[0].findtext("duration") or 0) % 3 == 0 for els in note_evts)
+                    and (score_has_triplets or len(note_evts) >= 3)
+                ):
+                    beat_acc = 0
+                    for idx_n, els in enumerate(note_evts):
+                        old_d = int(els[0].findtext("duration") or 0)
+                        new_d = (old_d * 2) // 3
+                        marker: str | None = None
+                        if beat_acc == 0:
+                            marker = "start"
+                        beat_acc += new_d
+                        if beat_acc >= beat_dur or idx_n == len(note_evts) - 1:
+                            if marker == "start":
+                                marker = None  # Don't mark a single-note group
+                            else:
+                                marker = "stop"
+                            beat_acc = 0
+                        for note_el in els:
+                            dur_el = note_el.find("duration")
+                            if dur_el is not None:
+                                dur_el.text = str(new_d)
+                            _add_triplet_to_note(note_el, marker if note_el is els[0] else None)
+                    repaired_this_measure = True
+
+                # --- Pass B: If a secondary voice had <forward> padding that pushed it over expected_dur
+                #     while its own notes alone equal expected_dur (like M4 Voice 2), drop the spurious forwards ---
+                total_dur = _events_total_dur(evts)
+                if total_dur > expected_dur and has_forward and note_sum <= expected_dur:
+                    evts = [(k, els) for k, els in evts if k != "forward"]
+                    repaired_this_measure = True
+
+                # --- Pass C: Detect & unwrap broken singleton/incomplete tuplets (like M7 Voice 2) ---
+                # Walk contiguous runs of note events that carry <time-modification>
+                run_start: int | None = None
+                for i in range(len(evts) + 1):
+                    in_tm = (
+                        i < len(evts)
+                        and evts[i][0] == "note"
+                        and evts[i][1][0].find("time-modification") is not None
+                    )
+                    if in_tm and run_start is None:
+                        run_start = i
+                    elif not in_tm and run_start is not None:
+                        run_evts = [evts[j][1] for j in range(run_start, i)]
+                        run_dur = sum(int(els[0].findtext("duration") or 0) for els in run_evts)
+                        # A valid tuplet group must have >= 2 notes and align to a clean beat multiple
+                        is_broken = (len(run_evts) == 1) or (run_dur % (beat_dur // 2 if beat_dur % 2 == 0 else beat_dur) != 0)
+                        if is_broken:
+                            cur_total = _events_total_dur(evts)
+                            missing = expected_dur - cur_total
+                            for idx_r, els in enumerate(run_evts):
+                                old_d = int(els[0].findtext("duration") or 0)
+                                # If single broken tuplet at end of an underfilled voice, snap to fill cleanly
+                                if (
+                                    len(run_evts) == 1
+                                    and i == len(evts)
+                                    and missing > 0
+                                    and _duration_to_type_and_dots(old_d + missing, divisions) is not None
+                                ):
+                                    target_d = old_d + missing
+                                else:
+                                    # Restore untupleted duration from actual/normal ratio
+                                    tm = els[0].find("time-modification")
+                                    act = int((tm.findtext("actual-notes") if tm is not None else "3") or "3")
+                                    norm = int((tm.findtext("normal-notes") if tm is not None else "2") or "2")
+                                    target_d = max(1, int(round(old_d * act / max(1, norm))))
+                                for note_el in els:
+                                    _strip_tuplet_from_note(note_el)
+                                    _set_note_duration_and_type(note_el, target_d, divisions)
+                            repaired_this_measure = True
+                        run_start = None
+
+                # --- Pass D: Convert internal <forward> gaps into explicit editable <rest> notes ---
+                converted_evts: list[tuple[str, list[ET.Element]]] = []
+                for kind, els in evts:
+                    if kind == "forward":
+                        f_dur = int(els[0].findtext("duration") or 0)
+                        if f_dur > 0:
+                            for r_dur, r_type, r_dots in _decompose_rest_durations(f_dur, divisions):
+                                rest_el = _make_rest_element(r_dur, r_type, r_dots, voice_id, staff_id)
+                                converted_evts.append(("note", [rest_el]))
+                            repaired_this_measure = True
+                    else:
+                        converted_evts.append((kind, els))
+                evts = converted_evts
+
+                # --- Pass E: Trim any remaining overflow OR pad underfilled voices with explicit rests ---
+                cur_total = _events_total_dur(evts)
+                if cur_total > expected_dur:
+                    # Trim tail notes so measure never becomes a locked irregular bar
+                    excess = cur_total - expected_dur
+                    for idx_e in range(len(evts) - 1, -1, -1):
+                        if excess <= 0:
+                            break
+                        kind, els = evts[idx_e]
+                        if kind != "note":
+                            continue
+                        d = int(els[0].findtext("duration") or 0)
+                        if d <= excess:
+                            evts.pop(idx_e)
+                            excess -= d
+                            repaired_this_measure = True
+                        else:
+                            new_d = d - excess
+                            for note_el in els:
+                                _strip_tuplet_from_note(note_el)
+                                _set_note_duration_and_type(note_el, new_d, divisions)
+                            excess = 0
+                            repaired_this_measure = True
+                elif cur_total < expected_dur and (not is_pickup_edge or seg_idx > 0):
+                    # Pad underfilled voice to exact expected_dur with clean rests
+                    missing = expected_dur - cur_total
+                    for r_dur, r_type, r_dots in _decompose_rest_durations(missing, divisions):
+                        rest_el = _make_rest_element(r_dur, r_type, r_dots, voice_id, staff_id)
+                        evts.append(("note", [rest_el]))
+                    repaired_this_measure = True
+
+                rebuilt_seg: list[ET.Element] = []
+                for _, els in evts:
+                    rebuilt_seg.extend(els)
+                if rebuilt_seg:
+                    new_segments.append(rebuilt_seg)
+
+            if repaired_this_measure:
+                measures_repaired += 1
+                # Rebuild measure children cleanly with exact <backup> cursors between voices
+                for ch in list(measure):
+                    measure.remove(ch)
+                for el in prefix_items:
+                    measure.append(el)
+                for seg_i, seg in enumerate(new_segments):
+                    if seg_i > 0:
+                        prev_dur = 0
+                        for el in new_segments[seg_i - 1]:
+                            if el.tag == "note" and el.find("chord") is None and el.find("grace") is None:
+                                prev_dur += int(el.findtext("duration") or 0)
+                            elif el.tag == "forward":
+                                prev_dur += int(el.findtext("duration") or 0)
+                        if prev_dur > 0:
+                            bkp = ET.Element("backup")
+                            ET.SubElement(bkp, "duration").text = str(prev_dur)
+                            measure.append(bkp)
+                    for el in seg:
+                        measure.append(el)
+                for el in suffix_items:
+                    measure.append(el)
+
+    return measures_repaired
+
+
 def clean_musicxml(
     input_xml_path: Path,
     output_xml_path: Path,
     accidental_mode: AccidentalMode = "smart",
     key_fifths_override: int | None = None,
     fix_clef_flips: bool = True,
+    repair_timing: bool = True,
 ) -> CleanReport:
     """Clean a raw OMR MusicXML file and write the repaired MusicXML to output_xml_path."""
     tree = ET.parse(input_xml_path)
@@ -237,6 +644,7 @@ def clean_musicxml(
     applied_fifths = detected_fifths if key_fifths_override is None else max(-7, min(7, int(key_fifths_override)))
 
     clef_flips_fixed = _fix_spurious_clef_octave_flips(root) if fix_clef_flips else 0
+    measures_repaired = _repair_measure_timing(root) if repair_timing else 0
 
     if key_fifths_override is not None:
         _apply_key_override(root, applied_fifths)
@@ -397,5 +805,6 @@ def clean_musicxml(
         applied_fifths=applied_fifths,
         clef_octave_flips_fixed=clef_flips_fixed,
         accidentals_cleaned=accidentals_cleaned,
+        measures_repaired=measures_repaired,
         fingering_noise_detected=fingering_noise_detected,
     )

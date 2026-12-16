@@ -519,10 +519,11 @@ function syncStudioUI(job, reloadSheet = true) {
     { label: `${s.parts_count || 1} Staff/Part(s)` },
   ];
   const cr = job.clean_report;
-  if (cr && (cr.accidentals_cleaned > 0 || cr.clef_octave_flips_fixed > 0)) {
+  if (cr && (cr.accidentals_cleaned > 0 || cr.clef_octave_flips_fixed > 0 || cr.measures_repaired > 0)) {
     const parts = [];
     if (cr.accidentals_cleaned > 0) parts.push(`${cr.accidentals_cleaned} false accidentals cleaned`);
     if (cr.clef_octave_flips_fixed > 0) parts.push(`${cr.clef_octave_flips_fixed} clef flip(s) fixed`);
+    if (cr.measures_repaired > 0) parts.push(`${cr.measures_repaired} measure timing(s) repaired`);
     pills.push({ label: `✨ ${parts.join(" • ")}`, cls: "good" });
   }
   const pillsEl = $("scoreMetaPills");
