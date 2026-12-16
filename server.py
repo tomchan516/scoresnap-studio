@@ -12,6 +12,9 @@ import os
 import tempfile
 from pathlib import Path
 
+# Disable Gradio's Node.js SSR sidecar so it does not claim port 7860 before Uvicorn binds
+os.environ["GRADIO_SSR_MODE"] = "False"
+
 import uvicorn
 from fastapi.staticfiles import StaticFiles
 
@@ -146,7 +149,7 @@ def _mount_gradio_companion() -> None:
     fastapi_app.router.routes = [
         r for r in fastapi_app.router.routes if getattr(r, "name", None) != "static"
     ]
-    gr.mount_gradio_app(fastapi_app, demo, path="/gradio")
+    gr.mount_gradio_app(fastapi_app, demo, path="/gradio", ssr_mode=False)
     if STATIC_DIR.exists():
         fastapi_app.mount("/", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
 
